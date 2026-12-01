@@ -209,6 +209,23 @@ def get_transaction(transaction_id):
     return jsonify(tx.to_dict())
 
 
+@transactions_bp.route('/api/transactions/<transaction_id>/review', methods=['PUT'])
+def review_transaction(transaction_id):
+    tx = Transaction.query.filter_by(transaction_id=transaction_id).first()
+    if not tx:
+        return jsonify({'error': 'Transaction not found'}), 404
+
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get('review_status')
+    if status not in ('pending', 'cleared', 'confirmed'):
+        return jsonify({'error': "review_status must be 'pending', 'cleared', or 'confirmed'"}), 400
+
+    tx.review_status = status
+    tx.is_reviewed = status != 'pending'
+    db.session.commit()
+    return jsonify(tx.to_dict())
+
+
 @transactions_bp.route('/api/transactions/analyze', methods=['POST'])
 def analyze_transaction():
     data = request.get_json(force=True, silent=True) or {}
