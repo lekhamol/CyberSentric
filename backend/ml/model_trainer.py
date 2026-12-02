@@ -97,7 +97,7 @@ def train_models(csv_path: str = None) -> dict:
     joblib.dump(iso, iso_path)
     joblib.dump(encoders, enc_path)
 
-    print(f"[Trainer] Models saved → {MODEL_DIR}")
+    print(f"[Trainer] Models saved -> {MODEL_DIR}")
     return {
         'rf_model': rf,
         'iso_model': iso,
