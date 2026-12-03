@@ -108,37 +108,48 @@ def top_flagged_accounts():
 
 @reports_bp.route('/api/reports/daily-trend', methods=['GET'])
 def daily_trend():
-    days = int(request.args.get('days', 7))
+    try:
+        days = int(request.args.get('days', 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(days, 90))
+
     now = _now()
+    window_start = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    window_end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+    day_expr = func.substr(Transaction.timestamp, 1, 10)
+    rows = (
+        db.session.query(
+            day_expr.label('day'),
+            func.count(Transaction.id).label('total'),
+            func.sum(case((Transaction.prediction == 'Fraud', 1), else_=0)).label('fraud'),
+            func.sum(case((Transaction.prediction == 'Normal', 1), else_=0)).label('normal'),
+            func.sum(case((Transaction.prediction == 'Suspicious', 1), else_=0)).label('suspicious'),
+            func.avg(Transaction.risk_score).label('avg_risk_score'),
+            func.sum(Transaction.amount).label('total_amount'),
+        )
+        .filter(
+            Transaction.timestamp >= window_start.isoformat(),
+            Transaction.timestamp < window_end.isoformat(),
+        )
+        .group_by(day_expr)
+        .all()
+    )
+
+    by_day = {row.day: row for row in rows}
     result = []
+    for offset in range(days):
+        day_dt = window_start + timedelta(days=offset)
+        day_str = day_dt.strftime('%Y-%m-%d')
+        row = by_day.get(day_str)
 
-    for i in range(days - 1, -1, -1):
-        day_start = (now - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day_start + timedelta(days=1)
-        day_str = day_start.strftime('%Y-%m-%d')
-
-        total = Transaction.query.filter(
-            Transaction.timestamp >= day_start.isoformat(),
-            Transaction.timestamp < day_end.isoformat(),
-        ).count()
-
-        fraud = Transaction.query.filter(
-            Transaction.timestamp >= day_start.isoformat(),
-            Transaction.timestamp < day_end.isoformat(),
-            Transaction.prediction == 'Fraud',
-        ).count()
-
-        normal = Transaction.query.filter(
-            Transaction.timestamp >= day_start.isoformat(),
-            Transaction.timestamp < day_end.isoformat(),
-            Transaction.prediction == 'Normal',
-        ).count()
-
-        suspicious = Transaction.query.filter(
-            Transaction.timestamp >= day_start.isoformat(),
-            Transaction.timestamp < day_end.isoformat(),
-            Transaction.prediction == 'Suspicious',
-        ).count()
+        total = int(row.total or 0) if row else 0
+        fraud = int(row.fraud or 0) if row else 0
+        normal = int(row.normal or 0) if row else 0
+        suspicious = int(row.suspicious or 0) if row else 0
+        avg_risk = round(float(row.avg_risk_score), 2) if (row and row.avg_risk_score is not None) else 0.0
+        total_amount = round(float(row.total_amount), 2) if (row and row.total_amount is not None) else 0.0
 
         result.append({
             'date': day_str,
@@ -146,6 +157,9 @@ def daily_trend():
             'fraud': fraud,
             'normal': normal,
             'suspicious': suspicious,
+            'avg_risk_score': avg_risk,
+            'fraud_rate': round((fraud / total) * 100, 2) if total > 0 else 0.0,
+            'total_amount': total_amount,
         })
 
     return jsonify(result)
